@@ -61,3 +61,32 @@ Create the name of the service account to use
 {{- default "default" .Values.serviceAccount.name }}
 {{- end }}
 {{- end }}
+
+{{/*
+Progress-based liveness probe. The tracers can deadlock inside go-stomp
+(Disconnect blocking on a dead processLoop) while the process and the metrics
+endpoint stay up, so an HTTP probe is not enough. This probe fails when the
+given "<metric>_send" counter has not increased since the last successful
+probe; the pod is restarted after failureThreshold consecutive stalls.
+Usage: include "rucio-traces.progressProbe" (dict "metric" "swpop" "Values" .Values)
+*/}}
+{{- define "rucio-traces.progressProbe" -}}
+{{- $p := .Values.progressProbe -}}
+{{- if $p.enabled -}}
+livenessProbe:
+  exec:
+    command:
+      - /bin/sh
+      - -c
+      - >-
+        v=$(wget -qO- -T 10 http://localhost:{{ .Values.monitoring.promPort }}/metrics
+        | awk '$1=="rucio_tracer_{{ .metric }}_send"{print $2}');
+        [ -n "$v" ] || exit 1;
+        [ -f /tmp/progress ] && [ "$(cat /tmp/progress)" = "$v" ] && exit 1;
+        echo "$v" > /tmp/progress
+  initialDelaySeconds: {{ $p.initialDelaySeconds }}
+  periodSeconds: {{ $p.periodSeconds }}
+  timeoutSeconds: {{ $p.timeoutSeconds }}
+  failureThreshold: {{ index $p.failureThreshold .metric }}
+{{- end }}
+{{- end }}

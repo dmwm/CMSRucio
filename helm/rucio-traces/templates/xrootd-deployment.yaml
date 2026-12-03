@@ -4,6 +4,7 @@ metadata:
   name: {{ .Release.Name }}-xrootd-trace
   labels:
     {{- include "rucio-traces.labels" . | nindent 4 }}
+    app.kubernetes.io/component: xrootd
 spec:
 {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.xrootdReplicaCount }}
@@ -11,6 +12,7 @@ spec:
   selector:
     matchLabels:
       {{- include "rucio-traces.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: xrootd
   template:
     metadata:
     {{- with .Values.podAnnotations }}
@@ -19,6 +21,7 @@ spec:
     {{- end }}
       labels:
         {{- include "rucio-traces.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: xrootd
     spec:
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
@@ -40,6 +43,7 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           command: ["/bin/sh", "/data/run/run-xrootd.sh"]
+          {{- include "rucio-traces.progressProbe" (dict "metric" "xrootd" "Values" .Values) | nindent 10 }}
           volumeMounts:
             - name: secrets
               mountPath: /etc/secrets
