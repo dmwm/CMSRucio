@@ -40,6 +40,7 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           command: ["/bin/sh", "/data/run/run-swpop.sh"]
+          {{- include "rucio-traces.progressProbe" (dict "metric" "swpop" "Values" .Values) | nindent 10 }}
           volumeMounts:
             - name: secrets
               mountPath: /etc/secrets
