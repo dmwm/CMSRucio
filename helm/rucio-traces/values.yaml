@@ -98,3 +98,15 @@ xrootdPopBroker:
   stompLogin: "cmsrucio"
   stompURIProducer: "cms-mb.cern.ch:61313"
   stompURIConsumer: "cms-mb.cern.ch:61313"
+
+# Liveness based on the "<type>_send" counter at /metrics making progress.
+# Stall window before restart = periodSeconds * failureThreshold.
+progressProbe:
+  enabled: true
+  initialDelaySeconds: 600
+  periodSeconds: 600
+  timeoutSeconds: 20
+  failureThreshold:
+    swpop: 3     # cmsswpop: 30 min without a sent trace
+    fwjr: 3      # wmagent: 30 min (normal rate ~80k sent per 10 min)
+    xrootd: 3    # xrootd: 30 min (normal rate ~33k sent per 10 min)
