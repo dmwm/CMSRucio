@@ -90,10 +90,18 @@ class ProcessQueueTests(TestCase):
 
     @override_settings(INVALIDATION_QUEUE_MAX_AGE_DAYS=7)
     @patch('fi_manager.process_queue.invalidation_job_running', return_value=False)
-    def test_ignores_stale_pending_requests(self, _running, process):
-        make_request(submitted_date=timezone.now() - timedelta(days=30))
+    def test_ignores_stale_dry_runs(self, _running, process):
+        make_request(status='queued', dry_run=True, submitted_date=timezone.now() - timedelta(days=30))
         process_queue()
         process.assert_not_called()
+
+    @override_settings(INVALIDATION_QUEUE_MAX_AGE_DAYS=7)
+    @patch('fi_manager.process_queue.invalidation_job_running', return_value=False)
+    def test_old_request_approved_or_retried_now_still_starts(self, _running, process):
+        request_id = make_request(submitted_date=timezone.now() - timedelta(days=30))
+        process_queue()
+        process.assert_called_once()
+        self.assertEqual(process.call_args.args[0], request_id)
 
     @patch('fi_manager.process_queue.update_ticket')
     @patch('fi_manager.process_queue.invalidation_job_running', return_value=False)
