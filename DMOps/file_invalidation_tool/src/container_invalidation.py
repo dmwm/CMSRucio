@@ -43,7 +43,8 @@ def invalidate_containers(filename,rse, mode):
         if len(file_list)>0:
             for arr in np.array_split(file_list,indices_or_sections=int(len(file_list)/1000)+1):
                 list_replicas_i = list(rucio_client.list_replicas(dids=arr.tolist(),all_states=True))
-                df_replicas_i = pd.DataFrame(list_replicas_i)[['name','states']]
+                # A chunk whose files have no replicas left returns nothing; keep the columns
+                df_replicas_i = pd.DataFrame(list_replicas_i, columns=['name','states'])
                 df_replicas = pd.concat([df_replicas,df_replicas_i])
         
         df_replicas['rses']=df_replicas['states'].apply(dict.keys)
