@@ -109,6 +109,13 @@ def check_arguments():
         raise ValueError('RSE is used only when using site-invalidation mode')
     return args.running_mode,files[0].split('/')[-1], did_level, dids, args.reason,args.dry_run, args.erase_mode, args.rucio_mode
 
+def error_output(e):
+    """Text to log for a failed step. submit_invalidation.sh runs the list generator with
+    2>&1, so a crash's traceback is in stdout, not stderr."""
+    parts = [str(getattr(e, attr, '') or '').strip() for attr in ('stdout', 'stderr')]
+    return '\n'.join(p for p in parts if p) or repr(e)
+
+
 def init_proxy():
     """
     Validate the existence and names the two PEM files in the /certs/ directory and init proxy with them.
@@ -235,14 +242,14 @@ if __name__ == '__main__':
             submit_list_generation_job(did_level, input_file, rse=rse,rucio_mode=rucio_mode)
         except Exception as e:
             logging.error("Error running shell script:")
-            logging.error(e.stderr)
+            logging.error(error_output(e))
 
         logging.info("Lists generated successfully")
         try:
             rucio_invalidation(did_level, dids, reason, dry_run=dry_run, global_invalidate_last_replicas=global_invalidate_last_replicas)
         except Exception as e:
             logging.error("Error running invalidations:")
-            logging.error(e.stderr)
+            logging.error(error_output(e))
     # Global, Rucio or DBS invalidation
     else:
         running_mode,input_file, did_level, dids, reason, dry_run, erase_mode,rucio_mode = args
@@ -257,7 +264,7 @@ if __name__ == '__main__':
                 rucio_invalidation(did_level, dids, reason, dry_run=dry_run, erase_mode=erase_mode)
             except subprocess.CalledProcessError as e:
                 logging.error("Error running shell script:")
-                logging.error(e.stderr)
+                logging.error(error_output(e))
         else:
             try:
                 submit_list_generation_job(did_level, input_file,rucio_mode=rucio_mode)
@@ -268,7 +275,7 @@ if __name__ == '__main__':
                 logging.info("Rucio invalidation was performed correctly")
             except subprocess.CalledProcessError as e:
                 logging.info("Error running shell script:")
-                logging.info(e.stderr)
+                logging.error(error_output(e))
             except Exception as e:
                 logging.info("Error running invalidation script:")
-                logging.info(e)
+                logging.error(error_output(e))
