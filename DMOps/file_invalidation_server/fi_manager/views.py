@@ -12,6 +12,7 @@ from django.views.generic import TemplateView
 from .utils import *
 from django.db.models import Count, CharField, Value, F, Case, When, IntegerField, Min
 from django.db.models.functions import StrIndex, Substr
+from django.db import transaction
 from django.utils.safestring import mark_safe
 import logging
 import uuid
@@ -23,6 +24,61 @@ def include_link(reason: str):
     pattern=r'([A-Z]{4,}\-\d{1,})'
     replacement = r'<a href="https://its.cern.ch/jira/browse/\1" target="_blank">\1</a>'
     return re.sub(pattern,replacement,reason)
+
+
+# Statuses meaning a request is not finished yet, so it cannot be retried.
+ACTIVE_STATUSES = ('waiting_approval', 'approved', 'queued', 'in_progress')
+
+
+def retry_blocker(rows, username):
+    """
+    Why `username` may not retry the failed rows of a request, or None if they may.
+
+    A request that was approved once can be re-run by its requester without a new
+    approval: only its failed rows are retried, with the same mode, RSE and options that
+    were approved. Dry runs need no approval, so they are simply submitted again.
+    """
+    first = rows.first()
+    if first is None:
+        return 'Request not found'
+    if username != first.request_user:
+        return f'Only the requester ({first.request_user}) can retry this request'
+    if first.dry_run:
+        return 'Dry runs need no approval: submit the dry run again instead'
+    if not first.approve_user:
+        return 'This request was never approved, so it cannot be retried'
+    active = rows.filter(status__in=ACTIVE_STATUSES).values_list('status', flat=True).distinct()
+    if active:
+        return f"The request is not finished yet (rows in status: {', '.join(sorted(active))})"
+    if not rows.filter(status='failed').exists():
+        return 'There are no failed rows to retry'
+    return None
+
+
+def retry_failed_rows(request_id, username):
+    """Send the failed rows of a request back to the queue. Returns (message, http_status)."""
+    with transaction.atomic():
+        rows = FileInvalidationRequests.objects.select_for_update().filter(request_id=request_id)
+        blocker = retry_blocker(rows, username)
+        if blocker:
+            code = status.HTTP_404_NOT_FOUND if blocker == 'Request not found' else status.HTTP_403_FORBIDDEN
+            return blocker, code
+        failed = rows.filter(status='failed')
+        # Successful rows get their mode rewritten to a label (e.g. 'rucio_only'), so the
+        # options to re-run with are taken from a failed row.
+        template = failed.first()
+        retried = failed.update(status='approved')
+    logging.info(f'{username} retried {retried} failed rows of request {request_id}')
+
+    try:
+        message = process_invalidation(
+            request_id, template.reason, dry_run=template.dry_run, mode=template.mode, rse=template.rse,
+            to_process='approved', global_invalidate_last_replicas=template.global_invalidate_last_replicas)
+    except Exception as e:
+        logging.exception(f'Could not start the retry of request {request_id}')
+        return (f'{retried} failed rows were sent back to the queue, but the job could not be started now '
+                f'({e}); the queue processor will try again.'), status.HTTP_500_INTERNAL_SERVER_ERROR
+    return f'Retrying {retried} failed rows. {message}', status.HTTP_200_OK
 
 class FileInvalidationRequestSerializer(serializers.Serializer):
     reason = serializers.CharField(required=True,help_text="Enter the reason for the file invalidation request.")
@@ -180,7 +236,16 @@ class FileQueryView(APIView):
 
     
 
-    def get(self, request, request_id=None, *args, **kwargs):
+    def post(self, request, request_id=None, *args, **kwargs):
+        """Retry the failed rows of one request (requester only, no new approval)."""
+        if request_id is None or request.data.get('action', 'retry').lower() != 'retry':
+            return Response({"message": "POST /query/<request_id> with action=retry"}, status=status.HTTP_400_BAD_REQUEST)
+        message, code = retry_failed_rows(request_id, get_cern_username(request))
+        if self.request.accepted_renderer.format == 'html':
+            return self.get(request, request_id, message=message)
+        return Response({"message": message}, status=code)
+
+    def get(self, request, request_id=None, *args, message=None, **kwargs):
         file_status = request.query_params.get("status")
         file_request_id = request_id or request.query_params.get("request_id")
         job_id = request.query_params.get("job_id")
@@ -252,7 +317,12 @@ class FileQueryView(APIView):
         page_obj = paginator.get_page(page_number)
         custom_range = page_obj.paginator.get_elided_page_range(page_number, on_each_side=4, on_ends=3)
 
-        context = {'grouped': grouped, 'data': page_obj.object_list, "page_obj":page_obj, "is_paginated": page_obj.has_other_pages(),'page_range': custom_range, 'total_objects':len(data)}    
+        context = {'grouped': grouped, 'data': page_obj.object_list, "page_obj":page_obj, "is_paginated": page_obj.has_other_pages(),'page_range': custom_range, 'total_objects':len(data), 'message': message}
+        if file_request_id and not grouped:
+            # Decided on the whole request, not on the rows the page filters show
+            request_rows = FileInvalidationRequests.objects.filter(request_id=file_request_id)
+            context['can_retry'] = retry_blocker(request_rows, get_cern_username(request)) is None
+            context['failed_count'] = request_rows.filter(status='failed').count()
         if self.request.accepted_renderer.format == 'html':
             return render(self.request, self.grouped_template_name if context["grouped"] else self.template_name, context)
         else:

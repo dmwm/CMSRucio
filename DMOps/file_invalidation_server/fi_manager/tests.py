@@ -401,3 +401,81 @@ class ApproveDeclineTests(TestCase):
         response = self.post(request_id, 'alice', 'approve', html=True)
         self.assertEqual(response.status_code, 403)
         self.assertIn(b'Approval user cannot be the same as request user', response.content)
+
+
+# ---------------------------------------------------------------------------
+# Retry of failed rows by the requester (fi_manager/views.py FileQueryView.post)
+# ---------------------------------------------------------------------------
+@patch('fi_manager.views.process_invalidation', return_value='started')
+class RetryFailedRowsTests(TestCase):
+
+    def post(self, request_id, user, html=False):
+        accept = 'text/html' if html else 'application/json'
+        return APIClient().post(f'/api/query/{request_id}', {'action': 'retry'}, format='json',
+                                HTTP_X_FORWARDED_PREFERRED_USERNAME=user, HTTP_ACCEPT=accept)
+
+    def finished_request(self, user='alice', approve_user='osancar', dry_run=False):
+        """Three rows: one success (mode rewritten to a label by the log processor), two failed."""
+        request_id = make_request(n_files=3, status='failed', user=user, dry_run=dry_run)
+        rows = FileInvalidationRequests.objects.filter(request_id=request_id)
+        rows.update(approve_user=approve_user, job_id='oldjob01')
+        FileInvalidationRequests.objects.filter(id=rows.order_by('id').first().id).update(status='success', mode='rucio_only')
+        return request_id
+
+    def statuses(self, request_id):
+        return sorted(FileInvalidationRequests.objects.filter(request_id=request_id).values_list('status', flat=True))
+
+    def test_requester_retries_only_failed_rows_with_the_approved_options(self, process):
+        request_id = self.finished_request()
+        response = self.post(request_id, 'alice')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.statuses(request_id), ['approved', 'approved', 'success'])
+        process.assert_called_once()
+        self.assertEqual(process.call_args.kwargs['to_process'], 'approved')
+        self.assertEqual(process.call_args.kwargs['mode'], 'global')  # from a failed row, not the 'rucio_only' label
+        self.assertFalse(process.call_args.kwargs['dry_run'])
+
+    def test_someone_else_cannot_retry(self, process):
+        request_id = self.finished_request()
+        response = self.post(request_id, 'osancar')  # not even the approver
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.statuses(request_id), ['failed', 'failed', 'success'])
+        process.assert_not_called()
+
+    def test_never_approved_request_cannot_be_retried(self, process):
+        request_id = self.finished_request(approve_user=None)
+        self.assertEqual(self.post(request_id, 'alice').status_code, 403)
+        process.assert_not_called()
+
+    def test_dry_run_cannot_be_retried(self, process):
+        request_id = self.finished_request(dry_run=True)
+        self.assertEqual(self.post(request_id, 'alice').status_code, 403)
+        process.assert_not_called()
+
+    def test_unfinished_request_cannot_be_retried(self, process):
+        request_id = self.finished_request()
+        row = FileInvalidationRequests.objects.filter(request_id=request_id, status='failed').first()
+        FileInvalidationRequests.objects.filter(id=row.id).update(status='in_progress')
+        self.assertEqual(self.post(request_id, 'alice').status_code, 403)
+        process.assert_not_called()
+
+    def test_request_without_failed_rows_cannot_be_retried(self, process):
+        request_id = self.finished_request()
+        FileInvalidationRequests.objects.filter(request_id=request_id).update(status='success')
+        self.assertEqual(self.post(request_id, 'alice').status_code, 403)
+        process.assert_not_called()
+
+    def test_retry_button_is_shown_only_to_the_requester(self, process):
+        request_id = self.finished_request()
+        page = lambda user: APIClient().get(f'/api/query/{request_id}', HTTP_X_FORWARDED_PREFERRED_USERNAME=user,
+                                            HTTP_ACCEPT='text/html').content
+        self.assertIn(b'Retry 2 failed files', page('alice'))
+        self.assertNotIn(b'Retry 2 failed files', page('osancar'))
+
+    def test_html_retry_shows_the_result_on_the_page(self, process):
+        request_id = self.finished_request()
+        response = self.post(request_id, 'alice', html=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'Retrying 2 failed rows. started', response.content)
+
