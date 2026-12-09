@@ -9,6 +9,7 @@ from invalidate_dbs import invalidate_datasets as invalidate_dbs_datasets
 from invalidate_dbs import invalidate_files as invalidate_dbs_files
 from integrity_validation import checksum_invalidate_dids
 from invalidate_rucio import main as invalidate_rucio
+from did_level import batch_did_level
 import os
 
 logging.basicConfig(level=logging.INFO, format='%(levelname)s %(asctime)s - %(message)s',datefmt='%Y-%m-%d %H:%M:%S')
@@ -45,7 +46,6 @@ def check_arguments():
     # Integrity invalidation mode
     if args.running_mode == RunningMode.INTEGRITY_VALIDATION:
         files = glob('/input/*.csv')
-        did_level = None
         if len(files) != 1:
             raise ValueError('Only one csv file is expected as /input/ parameter')
         replicas_df = pd.read_csv(files[0])
@@ -53,18 +53,7 @@ def check_arguments():
             raise ValueError('File must contain columns FILENAME and RSE_EXPRESSION')
         if len(replicas_df) == 0:
             raise ValueError("Files list can't be empty")
-        for did in replicas_df['FILENAME'].values:
-            current_level = None
-            if '.' in did:
-                current_level = 'file'
-            elif '#' in did:
-                current_level = 'dataset'
-            else:
-                current_level = 'container'
-            if did_level is None:
-                did_level = current_level
-            if did_level != current_level:
-                raise ValueError('All DIDs must be only at file level')
+        did_level = batch_did_level(replicas_df['FILENAME'].values, 'All DIDs must be only at file level')
         if did_level != 'file':
             raise ValueError('checksum-validation mode can only be used with file level DIDs')
         if args.erase_mode:
@@ -82,19 +71,7 @@ def check_arguments():
         dids = f.readlines()
     dids = [did.strip().replace('\n','') for did in dids]
 
-    did_level = None
-    for did in dids:
-        current_level = None
-        if '.' in did:
-            current_level = 'file'
-        elif '#' in did:
-            current_level = 'dataset'
-        else:
-            current_level = 'container'
-        if did_level is None:
-            did_level = current_level
-        if did_level != current_level:
-            raise ValueError('All DIDs must be in the same level')
+    did_level = batch_did_level(dids)
 
     # Site invalidation mode
     if args.running_mode == RunningMode.SITE_INVALIDATION:

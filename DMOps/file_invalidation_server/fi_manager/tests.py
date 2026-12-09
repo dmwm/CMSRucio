@@ -210,6 +210,17 @@ def fake_job(status, dry_run=True, job_id='abcd1234'):
         spec=SimpleNamespace(template=SimpleNamespace(spec=SimpleNamespace(containers=[SimpleNamespace(args=args)]))))
 
 
+class DidLevelTests(TestCase):
+    """Same cases as file_invalidation_tool/tests/test_did_level.py (dmwm/CMSRucio#1081)."""
+
+    def test_levels(self):
+        dotted = '/PhysicsProcesses_LM6_Summer11_428_request/MG5_v.1.3.2_LM6_Summer11_428_RECO_v1/USER'
+        self.assertEqual(process_jobs.did_level('/Example/Processing/AOD'), 'container')
+        self.assertEqual(process_jobs.did_level(dotted), 'container')
+        self.assertEqual(process_jobs.did_level(dotted + '#0c7d1e2a-1234-4cde-9f00-abcdef012345'), 'dataset')
+        self.assertEqual(process_jobs.did_level('/store/data/Run2018D/SingleMuon/AOD/x/230000/A.root'), 'file')
+
+
 class CondenseLogsTests(TestCase):
 
     def test_per_item_lines_are_counted_not_stored(self):
