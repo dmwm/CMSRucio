@@ -48,6 +48,21 @@ class ProcessInvalidationSingleJobTests(TestCase):
         statuses = set(FileInvalidationRequests.objects.filter(request_id=request_id).values_list('status', flat=True))
         self.assertEqual(statuses, {'in_progress'})
 
+    @patch('fi_manager.utils.invalidation_job_running', return_value=False)
+    def test_only_the_rows_being_started_are_touched(self, _running, create_job, *_):
+        request_id = make_request(n_files=3)
+        rows = FileInvalidationRequests.objects.filter(request_id=request_id).order_by('id')
+        done = rows[0]
+        FileInvalidationRequests.objects.filter(id=done.id).update(status='success', job_id='oldjob01')
+
+        process_invalidation(request_id, 'test', dry_run=False, to_process='approved')
+
+        done.refresh_from_db()
+        self.assertEqual((done.status, done.job_id), ('success', 'oldjob01'))
+        started = rows.exclude(id=done.id)
+        self.assertEqual(set(started.values_list('status', flat=True)), {'in_progress'})
+        self.assertNotIn('oldjob01', set(started.values_list('job_id', flat=True)))
+
 
 @override_settings(LOCAL_TESTING=False)
 @patch('fi_manager.process_queue.process_invalidation')
