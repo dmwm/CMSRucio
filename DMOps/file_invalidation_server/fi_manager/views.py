@@ -6,6 +6,7 @@ from rest_framework.renderers import JSONRenderer, TemplateHTMLRenderer
 from django.core.paginator import Paginator
 from concurrent.futures import ThreadPoolExecutor
 from .models import FileInvalidationRequests
+from .request_creation import create_request, RequestCreationBusy
 from django.shortcuts import render
 from django.conf import settings
 from django.views.generic import TemplateView
@@ -79,6 +80,23 @@ def retry_failed_rows(request_id, username):
         return (f'{retried} failed rows were sent back to the queue, but the job could not be started now '
                 f'({e}); the queue processor will try again.'), status.HTTP_500_INTERNAL_SERVER_ERROR
     return f'Retrying {retried} failed rows. {message}', status.HTTP_200_OK
+
+def covered_message(covered):
+    """Tell the submitter which entries were left out, and which requests cover them."""
+    if not covered:
+        return ""
+    by_request = {}
+    for request_id, row_status in covered.values():
+        by_request.setdefault(str(request_id), set()).add(row_status)
+    parts = [f"{rid} ({', '.join(sorted(statuses))})" for rid, statuses in sorted(by_request.items())]
+    message = f"{len(covered)} entries were not added because earlier requests already cover them: {'; '.join(parts)}."
+    statuses = set().union(*by_request.values())
+    if 'in_progress' in statuses:
+        message += ' Please wait 5min for the CronJob to update it on the database.'
+    if 'waiting_approval' in statuses:
+        message += ' Please ask DMOps to approve the invalidation.'
+    return message
+
 
 class FileInvalidationRequestSerializer(serializers.Serializer):
     reason = serializers.CharField(required=True,help_text="Enter the reason for the file invalidation request.")
@@ -158,33 +176,27 @@ class FileInvalidationRequestsView(APIView):
         logging.info({k: v for k, v in request.META.items() if k.startswith("HTTP_") or k == "REMOTE_USER"})
         user = get_cern_username(request)
 
-        cnt = 0
+        file_lines = [f.strip().replace('cms:/store','/store') for f in file_lines]
+        file_lines = [f for f in file_lines if f]
+        try:
+            cnt, covered = create_request(
+                file_lines, request_id, status='queued' if dry_run else 'waiting_approval', mode=mode,
+                dry_run=dry_run, reason=reason, rse=rse,
+                global_invalidate_last_replicas=global_invalidate_last_replicas, request_user=user)
+        except RequestCreationBusy:
+            return Response({"message": "Another request is being created; please submit again in a minute."},
+                            status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
         raw_file_message = ""
-        already_serviced_files = ""
-        file_records = []
-        file_lines = [f.strip().replace('cms:/store','/store') for f in file_lines]
-        existing_files = FileInvalidationRequests.objects.filter(
-                            file_name__in=file_lines, 
-                            dry_run=False
-                        ).values('file_name', 'status')
-        existing_map = {obj['file_name']: obj['status'] for obj in existing_files}
+        already_serviced_files = covered_message(covered)
+        existing_request_ids = sorted({str(rid) for rid, _ in covered.values()})
+        if cnt == 0 and len(existing_request_ids) == 1:
+            # Everything was already requested (e.g. a resubmission after a lost response):
+            # point the caller at that request instead of an id that was never created.
+            request_id = existing_request_ids[0]
 
-        for fn in file_lines:
-            existing_status = existing_map.get(fn)
-            if existing_status:
-                if existing_status=="in_progress":
-                    already_serviced_files = already_serviced_files + ' Please wait 5min for the CronJob to update it on the database'
-                elif existing_status=="waiting_approval":
-                    already_serviced_files = already_serviced_files + ' Please ask DMOps to approve the invalidation.'
-            else:
-                input_vals = {'request_id':request_id,'file_name':fn,'status':'queued' if dry_run else 'waiting_approval','mode':mode,'dry_run':dry_run,'reason':reason,'global_invalidate_last_replicas':global_invalidate_last_replicas,'request_user':user, 'rse': rse}
-                file_records.append(FileInvalidationRequests(**input_vals))
-                cnt += 1
-        
         job_message = ""
         if cnt>0:
-            FileInvalidationRequests.objects.bulk_create(file_records, batch_size=200)
             if dry_run:
                 logging.info(f'Processing dry_run request id {request_id}...')
                 job_message = process_invalidation(request_id, reason, dry_run=dry_run, mode=mode, rse=rse,to_process="queued",global_invalidate_last_replicas=global_invalidate_last_replicas) or ""
@@ -218,6 +230,7 @@ class FileInvalidationRequestsView(APIView):
         return Response({"message": response_message,
                          "request_id": f"{request_id}",
                          "num_files": f"{cnt}",
+                         "existing_request_ids": existing_request_ids,
                          "actions": [
                                 {
                                     "url": f"https://file-invalidation.app.cern.ch/api/query/{request_id}",

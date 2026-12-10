@@ -490,3 +490,134 @@ class RetryFailedRowsTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b'Retrying 2 failed rows. started', response.content)
 
+
+
+# ---------------------------------------------------------------------------
+# Deduplication at request creation (dmwm/CMSRucio#1083)
+# ---------------------------------------------------------------------------
+import threading
+
+from django.db import connection
+from django.test import TransactionTestCase
+
+from fi_manager import request_creation
+
+
+@patch('fi_manager.views.send_approval_alert')
+@patch('fi_manager.views.create_ticket_for_invalidation')
+@patch('fi_manager.views.process_invalidation', return_value='started')
+class UploadDeduplicationTests(TestCase):
+
+    DATASET = '/Synthetic/Example/AOD'
+
+    def upload(self, mode, names=(DATASET,), rse=None, dry_run=False, **extra):
+        data = {'reason': 'test', 'file_content': '\n'.join(names), 'mode': mode, 'dry_run': dry_run, **extra}
+        if rse:
+            data['rse'] = rse
+        response = APIClient().post('/api/upload/', data, format='json',
+                                    HTTP_X_FORWARDED_PREFERRED_USERNAME='alice', HTTP_ACCEPT='application/json')
+        self.assertEqual(response.status_code, 200, response.data)
+        return response.data
+
+    def finish(self, request_id, status='success', mode=None):
+        rows = FileInvalidationRequests.objects.filter(request_id=request_id)
+        rows.update(status=status, **({'mode': mode} if mode else {}))
+
+    def test_dbs_only_request_does_not_block_a_global_one(self, *_):
+        first = self.upload('dbs-only')
+        self.finish(first['request_id'])
+        second = self.upload('global')
+        self.assertEqual(second['num_files'], '1')
+        self.assertNotEqual(second['request_id'], first['request_id'])
+
+    def test_dbs_only_and_rucio_only_together_cover_a_global_request(self, *_):
+        self.finish(self.upload('dbs-only')['request_id'])
+        self.finish(self.upload('rucio-only')['request_id'])
+        self.assertEqual(self.upload('global')['num_files'], '0')
+
+    def test_global_request_covers_narrower_ones(self, *_):
+        first = self.upload('global')
+        for mode, rse in (('dbs-only', None), ('rucio-only', None), ('local', 'T2_XX_Site')):
+            response = self.upload(mode, rse=rse)
+            self.assertEqual(response['num_files'], '0', mode)
+            self.assertEqual(response['request_id'], first['request_id'])
+
+    def test_local_request_covers_only_its_rse(self, *_):
+        self.upload('local', rse='T2_XX_One')
+        self.assertEqual(self.upload('local', rse='T2_XX_One')['num_files'], '0')
+        self.assertEqual(self.upload('local', rse='T2_XX_Two')['num_files'], '1')
+        self.assertEqual(self.upload('rucio-only')['num_files'], '1')
+
+    def test_success_labels_from_the_log_processor_count_as_coverage(self, *_):
+        self.finish(self.upload('global')['request_id'], mode='dbs_only')
+        self.assertEqual(self.upload('dbs-only')['num_files'], '0')
+        self.assertEqual(self.upload('rucio-only')['num_files'], '1')
+
+    def test_failed_request_does_not_block_a_new_one(self, *_):
+        self.finish(self.upload('global')['request_id'], status='failed')
+        self.assertEqual(self.upload('global')['num_files'], '1')
+
+    def test_dry_run_does_not_cover_a_real_request(self, *_):
+        self.upload('global', dry_run=True)
+        self.assertEqual(self.upload('global')['num_files'], '1')
+
+    def test_resubmission_points_at_the_existing_request(self, *_):
+        names = ['/store/test/a.root', '/store/test/b.root']
+        first = self.upload('global', names=names)
+        again = self.upload('global', names=names)
+        self.assertEqual(again['num_files'], '0')
+        self.assertEqual(again['request_id'], first['request_id'])
+        self.assertEqual(again['existing_request_ids'], [first['request_id']])
+        self.assertIn('already cover them', again['message'])
+        self.assertEqual(FileInvalidationRequests.objects.count(), 2)
+
+    def test_partial_resubmission_creates_only_the_new_entries(self, *_):
+        first = self.upload('global', names=['/store/test/a.root'])
+        second = self.upload('global', names=['/store/test/a.root', '/store/test/b.root', '/store/test/b.root', ''])
+        self.assertEqual(second['num_files'], '1')
+        self.assertEqual(second['existing_request_ids'], [first['request_id']])
+        self.assertEqual(list(FileInvalidationRequests.objects.filter(request_id=second['request_id'])
+                              .values_list('file_name', flat=True)), ['/store/test/b.root'])
+
+
+class ConcurrentRequestCreationTests(TransactionTestCase):
+    """Two uploads of the same work at the same time create a single request."""
+
+    def create_concurrently(self):
+        barrier = threading.Barrier(2, timeout=1)
+        lookup = request_creation.find_covering_requests
+
+        def lookup_then_wait(*args):
+            covered = lookup(*args)
+            try:
+                barrier.wait()  # both uploads have done their duplicate check
+            except threading.BrokenBarrierError:
+                pass  # the other upload is waiting for the lock
+            return covered
+
+        results, errors = [], []
+
+        def submit():
+            try:
+                results.append(request_creation.create_request(
+                    ['/Synthetic/Fresh/AOD'], uuid.uuid4(), status='waiting_approval', mode='global',
+                    dry_run=False, reason='test', rse=None, global_invalidate_last_replicas=False,
+                    request_user='alice'))
+            except Exception as e:  # surfaced by the test, not lost in the thread
+                errors.append(e)
+            finally:
+                connection.close()
+
+        with patch.object(request_creation, 'find_covering_requests', side_effect=lookup_then_wait):
+            threads = [threading.Thread(target=submit) for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        return results, errors
+
+    def test_concurrent_uploads_create_one_request(self):
+        results, errors = self.create_concurrently()
+        self.assertEqual(errors, [])
+        self.assertEqual(sorted(created for created, _ in results), [0, 1])
+        self.assertEqual(FileInvalidationRequests.objects.count(), 1)
