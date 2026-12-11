@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from sqlalchemy.exc import NoResultFound
 
-from rucio.common.exception import InvalidRSEExpression, RSENotFound, RSEWriteBlocked, RucioException
+from rucio.common.exception import InvalidRSEExpression, RSENotFound, RucioException
 from rucio.core.lock import get_replica_locks_for_rule_id
 from rucio.core.rse import add_protocol, add_rse_attribute, get_rse_attribute
 from rucio.core.rse_expression_parser import parse_expression
@@ -304,7 +304,7 @@ class CMSRuleMover(generic.RuleMover):
             # parse_expression needs an explicit session from Rucio 41 on.
             with db_session(DatabaseOperationType.READ) as session:
                 resolved = parse_expression(destination, filter_={'availability_write': True}, session=session)
-        except (InvalidRSEExpression, RSENotFound, RSEWriteBlocked) as error:
+        except (InvalidRSEExpression, RSENotFound) as error:
             logger(logging.WARNING, '(%s) Rule %s: "%s" resolves to no writable RSE: %s',
                    rse['rse'], rule['id'], destination, error)
             return None
