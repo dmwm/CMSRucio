@@ -63,8 +63,9 @@ def invalidate_files(filename, rse, mode):
         dict_replicas_delete = list(rucio_client.list_replicas(dids=dict_delete,all_states=True))
 
 
-        #Replicas to declare as bad
-        df_delete = pd.DataFrame(dict_replicas_delete)[['name','rses']]
+        #Replicas to declare as bad. Files unknown to Rucio are not returned at all, so
+        #the list can be empty: keep the columns so an empty CSV is written and DBS still runs.
+        df_delete = pd.DataFrame(dict_replicas_delete, columns=['name','rses'])
         df_delete['rses'] = df_delete['rses'].apply(lambda dict_rses:';'.join(dict_rses.keys()) if len(dict_rses.keys())>0 else pd.NA)
         df_delete = df_delete.dropna(subset='rses')
 

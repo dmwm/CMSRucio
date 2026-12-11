@@ -66,6 +66,8 @@ def job_is_dry_run(job):
 
 
 def did_level(name):
+    # Keep in step with file_invalidation_tool/src/did_level.py. Dots are not a file
+    # marker: processed dataset names can contain them (dmwm/CMSRucio#1081).
     if name.endswith('.root') or name.startswith('/store/'):
         return 'file'
     if '#' in name:

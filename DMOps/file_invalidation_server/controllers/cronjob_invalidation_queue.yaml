@@ -35,6 +35,11 @@ spec:
                     secretKeyRef:
                       name: django-secret-key
                       key: SECRET_KEY
+                - name: GROUP_AUTHORIZATION_CLIENT_SECRET
+                  valueFrom:
+                    secretKeyRef:
+                      name: gms-api-client
+                      key: GROUP_AUTHORIZATION_CLIENT_SECRET
                 - name: DB_NAME
                   valueFrom:
                     secretKeyRef:

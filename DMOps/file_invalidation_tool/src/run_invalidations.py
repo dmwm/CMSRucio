@@ -9,6 +9,7 @@ from invalidate_dbs import invalidate_datasets as invalidate_dbs_datasets
 from invalidate_dbs import invalidate_files as invalidate_dbs_files
 from integrity_validation import checksum_invalidate_dids
 from invalidate_rucio import main as invalidate_rucio
+from did_level import batch_did_level
 import os
 
 logging.basicConfig(level=logging.INFO, format='%(levelname)s %(asctime)s - %(message)s',datefmt='%Y-%m-%d %H:%M:%S')
@@ -45,7 +46,6 @@ def check_arguments():
     # Integrity invalidation mode
     if args.running_mode == RunningMode.INTEGRITY_VALIDATION:
         files = glob('/input/*.csv')
-        did_level = None
         if len(files) != 1:
             raise ValueError('Only one csv file is expected as /input/ parameter')
         replicas_df = pd.read_csv(files[0])
@@ -53,18 +53,7 @@ def check_arguments():
             raise ValueError('File must contain columns FILENAME and RSE_EXPRESSION')
         if len(replicas_df) == 0:
             raise ValueError("Files list can't be empty")
-        for did in replicas_df['FILENAME'].values:
-            current_level = None
-            if '.' in did:
-                current_level = 'file'
-            elif '#' in did:
-                current_level = 'dataset'
-            else:
-                current_level = 'container'
-            if did_level is None:
-                did_level = current_level
-            if did_level != current_level:
-                raise ValueError('All DIDs must be only at file level')
+        did_level = batch_did_level(replicas_df['FILENAME'].values, 'All DIDs must be only at file level')
         if did_level != 'file':
             raise ValueError('checksum-validation mode can only be used with file level DIDs')
         if args.erase_mode:
@@ -82,19 +71,7 @@ def check_arguments():
         dids = f.readlines()
     dids = [did.strip().replace('\n','') for did in dids]
 
-    did_level = None
-    for did in dids:
-        current_level = None
-        if '.' in did:
-            current_level = 'file'
-        elif '#' in did:
-            current_level = 'dataset'
-        else:
-            current_level = 'container'
-        if did_level is None:
-            did_level = current_level
-        if did_level != current_level:
-            raise ValueError('All DIDs must be in the same level')
+    did_level = batch_did_level(dids)
 
     # Site invalidation mode
     if args.running_mode == RunningMode.SITE_INVALIDATION:
@@ -108,6 +85,13 @@ def check_arguments():
     if args.rse:
         raise ValueError('RSE is used only when using site-invalidation mode')
     return args.running_mode,files[0].split('/')[-1], did_level, dids, args.reason,args.dry_run, args.erase_mode, args.rucio_mode
+
+def error_output(e):
+    """Text to log for a failed step. submit_invalidation.sh runs the list generator with
+    2>&1, so a crash's traceback is in stdout, not stderr."""
+    parts = [str(getattr(e, attr, '') or '').strip() for attr in ('stdout', 'stderr')]
+    return '\n'.join(p for p in parts if p) or repr(e)
+
 
 def init_proxy():
     """
@@ -235,14 +219,14 @@ if __name__ == '__main__':
             submit_list_generation_job(did_level, input_file, rse=rse,rucio_mode=rucio_mode)
         except Exception as e:
             logging.error("Error running shell script:")
-            logging.error(e.stderr)
+            logging.error(error_output(e))
 
         logging.info("Lists generated successfully")
         try:
             rucio_invalidation(did_level, dids, reason, dry_run=dry_run, global_invalidate_last_replicas=global_invalidate_last_replicas)
         except Exception as e:
             logging.error("Error running invalidations:")
-            logging.error(e.stderr)
+            logging.error(error_output(e))
     # Global, Rucio or DBS invalidation
     else:
         running_mode,input_file, did_level, dids, reason, dry_run, erase_mode,rucio_mode = args
@@ -257,7 +241,7 @@ if __name__ == '__main__':
                 rucio_invalidation(did_level, dids, reason, dry_run=dry_run, erase_mode=erase_mode)
             except subprocess.CalledProcessError as e:
                 logging.error("Error running shell script:")
-                logging.error(e.stderr)
+                logging.error(error_output(e))
         else:
             try:
                 submit_list_generation_job(did_level, input_file,rucio_mode=rucio_mode)
@@ -268,7 +252,7 @@ if __name__ == '__main__':
                 logging.info("Rucio invalidation was performed correctly")
             except subprocess.CalledProcessError as e:
                 logging.info("Error running shell script:")
-                logging.info(e.stderr)
+                logging.error(error_output(e))
             except Exception as e:
                 logging.info("Error running invalidation script:")
-                logging.info(e)
+                logging.error(error_output(e))

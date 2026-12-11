@@ -47,7 +47,7 @@ def invalidate_datasets(filename,rse, mode):
             df_dataset_files[['name']].rename(columns={'name':'FILENAME'}).drop_duplicates().to_csv('/input/dbs_files_inv.txt',index=False, header = False)
             file_list = [{'scope':'cms','name':name} for name in df_dataset_files['name']]
             #Replicas to declare as bad
-            df_replicas = pd.DataFrame(list(rucio_client.list_replicas(file_list,all_states=True)))[['name','states']]
+            df_replicas = pd.DataFrame(list(rucio_client.list_replicas(file_list,all_states=True)), columns=['name','states'])
             df_replicas['rses']=df_replicas['states'].apply(dict.keys)
             df_replicas['rses']=df_replicas['rses'].apply(lambda s: ';'.join(s))
             if rse is not None:
