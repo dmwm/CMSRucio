@@ -217,6 +217,9 @@ def process_invalidation(request_id, reason, dry_run=True,mode='global',rse=None
     file_records = FileInvalidationRequests.objects.filter(request_id=request_id,status=to_process)
     if file_records.count()==0:
         raise ValueError(f'There are no records in the db for the request_id: {request_id}')
+    # Only the rows being started are touched: on a retry of failed rows, rows that
+    # already succeeded must keep their status and job_id.
+    row_ids = [record.id for record in file_records]
     list_of_files = [record.file_name for record in file_records]
     txt_content = '\n'.join(list_of_files)
 
@@ -225,7 +228,7 @@ def process_invalidation(request_id, reason, dry_run=True,mode='global',rse=None
     
     if settings.LOCAL_TESTING:
         logging.info(f"Local testing, only creating objects in database")
-        sent_requests = FileInvalidationRequests.objects.filter(request_id=request_id)
+        sent_requests = FileInvalidationRequests.objects.filter(id__in=row_ids)
         sent_requests.update(status="in_progress")
         job_unique_uuid = uuid.uuid4().hex[:8]
         sent_requests.update(job_id=job_unique_uuid)
@@ -265,7 +268,7 @@ def process_invalidation(request_id, reason, dry_run=True,mode='global',rse=None
         )
 
         # On job creation, the files are sent to in_progress (or failed) status
-        sent_requests = FileInvalidationRequests.objects.filter(request_id=request_id)
+        sent_requests = FileInvalidationRequests.objects.filter(id__in=row_ids)
         sent_requests.update(status=status)
         sent_requests.update(job_id=job_unique_uuid)
 

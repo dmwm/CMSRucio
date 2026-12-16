@@ -9,7 +9,7 @@ os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'file_invalidation_server.settin
 django.setup()
 
 from django.conf import settings
-from django.db.models import Min
+from django.db.models import Min, Q
 from django.utils import timezone
 from fi_manager.models import FileInvalidationRequests
 from fi_manager.utils import process_invalidation, invalidation_job_running, update_ticket, JiraStatus
@@ -34,10 +34,14 @@ def process_queue():
         logger.info("An invalidation job is running, nothing to start.")
         return
 
-    # Age guard so stale rows left behind by old errors are never picked up unexpectedly
+    # Age guard so stale dry runs left behind by old errors are never picked up unexpectedly.
+    # 'approved' rows are exempt: they were approved (or retried by their requester) on
+    # purpose, and submitted_date is when the request was first made, not when it was
+    # approved, so an old request approved or retried today must still run.
     cutoff = timezone.now() - timedelta(days=settings.INVALIDATION_QUEUE_MAX_AGE_DAYS)
     pending = (FileInvalidationRequests.objects
-               .filter(status__in=PENDING_STATUSES, submitted_date__gte=cutoff)
+               .filter(status__in=PENDING_STATUSES)
+               .filter(Q(status='approved') | Q(submitted_date__gte=cutoff))
                .values('request_id')
                .annotate(first_submitted=Min('submitted_date'))
                .order_by('first_submitted'))

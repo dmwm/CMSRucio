@@ -56,8 +56,23 @@
     <div class="col-md-3">
         <label for="rse">RSE:</label>
         <p>{{ data.0.rse }}</p>
-    </div>  
+    </div>
 </div>
+
+{% if message %}
+<div class="alert alert-info" role="alert">{{ message }}</div>
+{% endif %}
+
+{% if can_retry %}
+<form method="post" class="mb-3">
+    {% csrf_token %}
+    <button type="submit" name="action" value="retry" class="btn btn-warning"
+            onclick="return confirm('Re-run the {{ failed_count }} failed file(s) of this request with the same options? It was already approved, so it will start (or be queued) right away.')">
+        Retry {{ failed_count }} failed file{{ failed_count|pluralize }}
+    </button>
+    <small class="text-muted ms-2">Only the requester can retry. Rows that succeeded are not re-run.</small>
+</form>
+{% endif %}
 
 <br>
 
