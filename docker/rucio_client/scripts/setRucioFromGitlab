@@ -110,7 +110,7 @@ for project in projects:
                     continue
 
                 if 'fts' not in site:
-                    site.update({'fts': ["https://fts3-cms.cern.ch:8446", "https://lcgfts3.gridpp.rl.ac.uk:8446"]})
+                    site.update({'fts': ["https://fts4-cms.cern.ch:8446", "https://lcgfts3.gridpp.rl.ac.uk:8446"]})
                 rse = CMSRSE(site, dry=options.dry_run, cms_type=options.cms_type)
                 try:
                     if rse.update():

@@ -61,7 +61,7 @@
     "type": "DISK",
     "rse": "T1_DE_KIT_Disk",
     "fts": [
-      "https://fts3.cern.ch:8446"
+      "https://fts4.cern.ch:8446"
     ]
   },
   {
@@ -109,7 +109,7 @@
     "type": "TAPE",
     "rse": "T1_DE_KIT_Tape",
     "fts": [
-      "https://fts3.cern.ch:8446"
+      "https://fts4.cern.ch:8446"
     ]
   }
 ]

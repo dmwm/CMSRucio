@@ -39,13 +39,13 @@ this is the script that defines rucio RSE according to the definition of the cor
 Here are some examples. Create Tier-1's `Buffer` and `Disk` RSES (excluding e.g. T1_UK_RAL)
 
 ```
-./cmsrses.py --type temp --type real --type test --pnn all --select 'T1_\S+' --exclude '\S+_MSS' --exclude '\S+RAL\S+' --fts https://fts3.cern.ch:8446
+./cmsrses.py --type temp --type real --type test --pnn all --select 'T1_\S+' --exclude '\S+_MSS' --exclude '\S+RAL\S+' --fts https://fts4-cms.cern.ch:8446
 ```	
 
 Create Tier-2, excluding some with 'exotic' configuration
 
 ```
-./cmsrses.py --pnn all --select 'T2_\S+' --exclude 'T2_MY_\S+' --exclude 'T2_US_Florida' --exclude '\S+CERN\S+' --type real --type temp --type test --fts https://fts3.cern.ch:8446
+./cmsrses.py --pnn all --select 'T2_\S+' --exclude 'T2_MY_\S+' --exclude 'T2_US_Florida' --exclude '\S+CERN\S+' --type real --type temp --type test --fts https://fts4-cms.cern.ch:8446
 ```
 
 ## `syncaccounts.py`
