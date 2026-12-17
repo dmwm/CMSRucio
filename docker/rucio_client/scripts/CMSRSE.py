@@ -81,7 +81,7 @@ class CMSRSE:
                 xattrs['loadtest'] = json['loadtest']
 
         # Provide default FTS list if not specified in JSON
-        fts_list = json.get('fts') or ["https://fts3-cms.cern.ch:8446"]
+        fts_list = json.get('fts') or ["https://fts4-cms.cern.ch:8446"]
         xattrs['fts'] = ','.join(fts_list)
         self._get_attributes(xattrs=xattrs)
 
