@@ -10,7 +10,7 @@ from argparse import ArgumentParser
 import gitlab
 from rucio.client import Client
 
-from CMSRSE import CMSRSE, PURE_USER_RSES
+from CMSRSE import CMSRSE, USER_ONLY_RSES
 
 SKIP_SITES = []
 
@@ -83,7 +83,7 @@ for project in projects:
                     print(f'Could not update RSE {rse.rse_name}. Traceback:')
                     print(traceback.format_exc())
             elif site['rse'] and options.cms_type == 'user':
-                if site['rse'] in PURE_USER_RSES:
+                if site['rse'] in USER_ONLY_RSES:
                     if site['rse'] in SKIP_SITES or not DO_SITES or site['rse'] not in DO_SITES:
                         print(' Skipping.')
                         continue
@@ -109,7 +109,7 @@ for project in projects:
                     print(f'Could not update RSE {rse.rse_name}. Traceback:')
                     print(traceback.format_exc())
             elif options.cms_type in ['prod-real', 'int-real']:
-                if site['rse'] in PURE_USER_RSES:
+                if site['rse'] in USER_ONLY_RSES:
                     print(' Skipping (handled by --type user).')
                     continue
                 if site['rse'] in SKIP_SITES or not DO_SITES or site['rse'] not in DO_SITES:

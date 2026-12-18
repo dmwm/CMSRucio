@@ -15,7 +15,7 @@ from rucio.common.exception import RSEProtocolNotSupported, RSENotFound
 APPROVAL_REQUIRED = ['T1_DE_KIT_Tape', 'T1_ES_PIC_Tape', 'T1_RU_JINR_Tape', 'T1_UK_RAL_Tape', 'T1_US_FNAL_Tape']
 # RSEs that are user storage but are named without the _User suffix.
 # They use the storage.json prefix as-is and only get the attribute cms_type=user.
-PURE_USER_RSES = ['T2_FR_GRIF_IRFU', 'T2_FR_GRIF_LLR']
+USER_ONLY_RSES = ['T2_FR_GRIF_IRFU', 'T2_FR_GRIF_LLR']
 DOMAINS_BY_TYPE = {
     'prod-real': {
         'wan': {'read': 1, 'write': 1, 'third_party_copy_write': 1, 'third_party_copy_read': 1,

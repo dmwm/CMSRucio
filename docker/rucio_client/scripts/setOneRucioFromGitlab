@@ -9,7 +9,7 @@ from argparse import ArgumentParser
 from rucio.client import Client
 
 import gitlab
-from CMSRSE import CMSRSE, PURE_USER_RSES
+from CMSRSE import CMSRSE, USER_ONLY_RSES
 import pdb
 import logging
 import sys
@@ -55,10 +55,10 @@ for site in sites:
             logger.info("RSE: %s in SKIP_SITES. slkipping ...", site['rse'])
             continue
              
-        if site['rse'] in PURE_USER_RSES and options.cms_type in ['prod-real', 'int-real']:
-            logger.info("RSE: %s is a pure user RSE, use --type user. skipping ...", site['rse'])
+        if site['rse'] in USER_ONLY_RSES and options.cms_type in ['prod-real', 'int-real']:
+            logger.info("RSE: %s is a user-only RSE, use --type user. skipping ...", site['rse'])
             continue
-        if site['rse'] in PURE_USER_RSES and options.cms_type == 'user':
+        if site['rse'] in USER_ONLY_RSES and options.cms_type == 'user':
             # Build like a real RSE (name and prefix unchanged), then mark as user
             rse = CMSRSE(site, dry=options.dry_run, cms_type='prod-real')
             rse.attrs['cms_type'] = 'user'
